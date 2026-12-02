@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Status</title>
+    <meta name="description" content="Live status of each service." />
+    <link rel="icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1 id="title">Status</h1>
+        <p id="overall" class="overall" role="status">Checking…</p>
+      </header>
+      <noscript><p class="note">This page loads its status with JavaScript.</p></noscript>
+      <p id="error" class="note note--error" hidden>Status didn’t load. Retrying…</p>
+      <ul id="checks" class="checks"></ul>
+      <footer><span id="updated"></span> · <span id="version"></span></footer>
+    </main>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

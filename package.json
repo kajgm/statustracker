@@ -1,0 +1,16 @@
+{
+  "name": "statustracker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "A small public status page: probes the HTTP and TCP endpoints listed in CHECKS",
+  "license": "MIT",
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --watch --env-file-if-exists=.env src/server.ts",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}
