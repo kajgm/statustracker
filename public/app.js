@@ -14,7 +14,15 @@ function row(c) {
     </div>
     <div class="bars" role="img"></div>
     <p class="check__meta"></p>`;
-  li.querySelector('h2').textContent = c.name;
+  const h2 = li.querySelector('h2');
+  if (c.link) {
+    const a = document.createElement('a');
+    a.href = c.link;
+    a.textContent = c.name;
+    h2.append(a);
+  } else {
+    h2.textContent = c.name;
+  }
   const strip = li.querySelector('.bars');
   strip.setAttribute('aria-label', `Last ${c.recent.length} checks: ${c.recent.filter(Boolean).length} up`);
   strip.innerHTML = bars.map((b) => `<span class="bar bar--${b === undefined ? 'none' : b ? 'up' : 'down'}"></span>`).join('');

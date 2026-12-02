@@ -3,6 +3,8 @@ import { connect } from 'node:net';
 export interface Check {
   name: string;
   url: URL;
+  /** Public page for the service, shown as a link. Unlike `url`, it is published. */
+  link?: string;
 }
 
 export interface Result {
@@ -14,8 +16,9 @@ export interface Result {
 }
 
 /**
- * Parses CHECKS: `Name=URL` entries separated by newlines or commas.
+ * Parses CHECKS: `Name=URL [LINK]` entries separated by newlines or commas.
  * URLs are http(s):// (up = any status below 400, redirects not followed) or tcp://host:port (up = connects).
+ * LINK, optional, is the public http(s) page the name links to.
  */
 export function parseChecks(raw: string | undefined): Check[] {
   const checks: Check[] = [];
@@ -24,17 +27,20 @@ export function parseChecks(raw: string | undefined): Check[] {
     if (!line) continue;
     const eq = line.indexOf('=');
     const name = line.slice(0, eq).trim();
+    const [target, link, ...extra] = line.slice(eq + 1).trim().split(/\s+/);
     let url: URL;
     try {
-      url = new URL(line.slice(eq + 1).trim());
+      url = new URL(target);
     } catch {
       throw new Error(`CHECKS: "${line}" is not Name=URL`);
     }
     if (eq < 1 || !name) throw new Error(`CHECKS: "${line}" has no name`);
     if (!['http:', 'https:', 'tcp:'].includes(url.protocol)) throw new Error(`CHECKS: ${name} must be http://, https:// or tcp://`);
     if (url.protocol === 'tcp:' && !url.port) throw new Error(`CHECKS: ${name} needs a port (tcp://host:port)`);
+    if (extra.length) throw new Error(`CHECKS: ${name} has more than a URL and a link`);
+    if (link && !(/^https?:\/\//.test(link) && URL.canParse(link))) throw new Error(`CHECKS: ${name} link must be an http(s) URL`);
     if (checks.some((c) => c.name === name)) throw new Error(`CHECKS: ${name} is listed twice`);
-    checks.push({ name, url });
+    checks.push({ name, url, link });
   }
   return checks;
 }
@@ -67,11 +73,11 @@ export async function probe(check: Check, timeoutMs: number): Promise<Result> {
 /** Keeps each check's results for `keepMs` and re-probes every `intervalMs`. */
 // shortcut: history lives in memory and resets on restart; persist it if a restart-proof uptime figure matters.
 export function startChecks(checks: Check[], intervalMs: number, timeoutMs: number, keepMs = 24 * 3600_000) {
-  const history = new Map<string, Result[]>(checks.map((c) => [c.name, []]));
+  const history = new Map<Check, Result[]>(checks.map((c) => [c, []]));
   const run = () =>
     Promise.all(
       checks.map(async (c) => {
-        const list = history.get(c.name)!;
+        const list = history.get(c)!;
         list.push(await probe(c, timeoutMs));
         const cutoff = Date.now() - keepMs;
         while (list.length && list[0].at < cutoff) list.shift();
@@ -82,12 +88,13 @@ export function startChecks(checks: Check[], intervalMs: number, timeoutMs: numb
   return { history, timer, ready };
 }
 
-/** Public view: names and results only. */
-export function summary(history: Map<string, Result[]>, bars = 90) {
-  return [...history].map(([name, list]) => {
+/** Public view: names, links and results; never the checked URL. */
+export function summary(history: Map<Check, Result[]>, bars = 90) {
+  return [...history].map(([{ name, link }, list]) => {
     const last = list.at(-1);
     return {
       name,
+      link: link ?? null,
       up: last?.up ?? null,
       ms: last?.ms ?? null,
       detail: last?.detail ?? 'pending',

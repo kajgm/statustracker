@@ -16,6 +16,14 @@ test('parseChecks reads Name=URL entries split by newlines or commas', () => {
   assert.deepEqual(parseChecks(undefined), []);
 });
 
+test('parseChecks reads an optional public link after the URL', () => {
+  const [c] = parseChecks('Cards=http://cards.svc/healthz   https://cards.example.com/');
+  assert.equal(c.url.href, 'http://cards.svc/healthz');
+  assert.equal(c.link, 'https://cards.example.com/');
+  assert.throws(() => parseChecks('A=http://x javascript:alert(1)'), /link/);
+  assert.throws(() => parseChecks('A=http://x https://y https://z'), /more than/);
+});
+
 test('parseChecks refuses bad entries', () => {
   assert.throws(() => parseChecks('http://no-name'), /no name|Name=URL/);
   assert.throws(() => parseChecks('A=not a url'), /Name=URL/);
@@ -50,11 +58,12 @@ test('probe: http status, redirect, closed port, tcp', async () => {
 });
 
 test('summary exposes names and results, never URLs', async () => {
-  const { history, timer, ready } = startChecks(parseChecks('Secret=http://127.0.0.1:1/hidden-path'), 60_000, 500);
+  const { history, timer, ready } = startChecks(parseChecks('Secret=http://127.0.0.1:1/hidden-path https://public.example/'), 60_000, 500);
   await ready;
   clearInterval(timer);
   const [s] = summary(history);
   assert.equal(s.name, 'Secret');
+  assert.equal(s.link, 'https://public.example/');
   assert.equal(s.up, false);
   assert.equal(s.uptime, 0);
   assert.deepEqual(s.recent, [0]);

@@ -34,6 +34,8 @@ h1 { margin: 0 0 16px; font-size: 1.75rem; font-weight: 650; letter-spacing: -0.
 .check + .check { border-top: 1px solid var(--rule); }
 .check__head { display: flex; align-items: center; gap: 10px; }
 .check h2 { margin: 0; font-size: 1rem; font-weight: 600; flex: 1; }
+.check h2 a { color: inherit; text-decoration-color: var(--rule); text-underline-offset: 3px; }
+.check h2 a:hover { text-decoration-color: currentColor; }
 .check__state { font-size: 0.875rem; font-weight: 600; }
 .check--up .check__state { color: var(--up); }
 .check--down .check__state { color: var(--down); }

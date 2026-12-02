@@ -8,7 +8,7 @@ It knows nothing about where it runs: every endpoint comes from the `CHECKS` env
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CHECKS` | (none) | `Name=URL` entries, separated by newlines or commas |
+| `CHECKS` | (none) | `Name=URL [LINK]` entries, separated by newlines or commas |
 | `TITLE` | `Status` | Page heading |
 | `INTERVAL_SECONDS` | `60` | Time between rounds of checks (at least 10) |
 | `TIMEOUT_SECONDS` | `5` | Time before a check counts as down |
@@ -16,9 +16,11 @@ It knows nothing about where it runs: every endpoint comes from the `CHECKS` env
 
 URLs are `http://` or `https://`, which count as up on any status below 400, without following redirects, or `tcp://host:port`, which counts as up when it connects.
 
+LINK, optional, is a public `http(s)://` page that the name links to. Unlike URL, it is shown on the page.
+
 ```
-CHECKS="Website=https://example.com
-API=http://api.default.svc/healthz
+CHECKS="Website=https://example.com https://example.com
+API=http://api.default.svc/healthz https://api.example.com/docs
 Game server=tcp://game.default.svc:25565"
 ```
 
