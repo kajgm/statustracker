@@ -80,7 +80,7 @@ jobs:
           curl -fsS http://localhost:3000/healthz
           curl -fsS http://localhost:3000/version.json
           curl -fsS http://localhost:3000/ | grep -q "<title>Status"
-          curl -fsS http://localhost:3000/api/status | grep -q '"name":"Closed","up":false'
+          curl -fsS http://localhost:3000/api/status | grep -q '"name":"Closed","link":null,"up":false'
           ! curl -fsS http://localhost:3000/api/status | grep -q '127.0.0.1'
           docker logs app
 
