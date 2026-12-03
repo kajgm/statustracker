@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:net';
 import { createServer as httpServer } from 'node:http';
 import { parseChecks, probe, readVersion, startChecks, summary } from '../src/checks.ts';
-import { alertMessage, alertState } from '../src/alerts.ts';
+import { alertMessage, alertState, postAlert } from '../src/alerts.ts';
 import { dayOf, openStore } from '../src/store.ts';
 
 const listen = (s: Server | ReturnType<typeof httpServer>) =>
@@ -112,6 +112,23 @@ test('alerts: one blip stays quiet; down after two failures, once; back up after
   assert.equal(msg.description, 'Down for 8 min');
   assert.equal(msg.url, 'https://vault.example');
   assert.deepEqual(alertMessage(down!).allowed_mentions, { parse: [] });
+});
+
+test('postAlert retries a failed post, but not a 4xx', async () => {
+  let calls = 0;
+  const server = httpServer((req, res) => {
+    calls++;
+    res.writeHead(req.url === '/bad' ? 404 : calls < 3 ? 503 : 204).end();
+  });
+  const port = await listen(server);
+  const [c] = parseChecks('Vault=tcp://vault:8200');
+  const a = { check: c, down: true, detail: 'timeout', since: 0, at: 0 };
+  await postAlert(`http://127.0.0.1:${port}/ok`, a, [1, 1]);
+  assert.equal(calls, 3);
+  calls = 0;
+  await postAlert(`http://127.0.0.1:${port}/bad`, a, [1, 1]);
+  assert.equal(calls, 1);
+  server.close();
 });
 
 test('summary exposes names, groups, links and results, never URLs', async () => {
