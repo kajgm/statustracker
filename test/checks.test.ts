@@ -62,10 +62,9 @@ test('probe: http status, redirect, closed port, tcp; readVersion', async () => 
   http.closeAllConnections();
   await new Promise((r) => http.close(r));
   await new Promise((r) => tcp.close(r));
-  const closed = await check(`http://127.0.0.1:${hp}/`);
-  // RESET when fetch reuses the kept-alive socket the server just closed; REFUSED on a fresh one.
-  assert.equal(closed.up, false);
-  assert.match(closed.detail, /^ECONN(REFUSED|RESET)$/);
+  // The tcp test port: fetch has no kept-alive socket there to reuse, so this is a fresh, refused connection.
+  const closed = await check(`http://127.0.0.1:${tp}/`);
+  assert.deepEqual([closed.up, closed.detail], [false, 'ECONNREFUSED']);
   const tcpClosed = await check(`tcp://127.0.0.1:${tp}`);
   assert.deepEqual([tcpClosed.up, tcpClosed.detail], [false, 'ECONNREFUSED']);
 });
