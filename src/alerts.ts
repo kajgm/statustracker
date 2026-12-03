@@ -55,18 +55,30 @@ export function alertMessage(a: Alert) {
   };
 }
 
-/** A failure is logged and never stops the checks. */
-export async function postAlert(webhook: string, a: Alert) {
-  try {
-    const res = await fetch(webhook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(alertMessage(a)),
-      signal: AbortSignal.timeout(10_000),
-    });
-    // Never log the webhook URL: it is the credential.
-    if (!res.ok) console.error(`alert post failed: ${res.status}`);
-  } catch (err) {
-    console.error('alert post failed:', err instanceof Error ? err.message : err);
+/**
+ * Retries network errors, 429 and 5xx after each delay (a blip, e.g. a policy change, would lose the alert);
+ * a failure is logged and never stops the checks.
+ */
+export async function postAlert(webhook: string, a: Alert, delays = [5_000, 30_000]) {
+  for (let i = 0; ; i++) {
+    let why: string;
+    try {
+      const res = await fetch(webhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(alertMessage(a)),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return;
+      why = String(res.status);
+      if (res.status !== 429 && res.status < 500) i = delays.length; // a bad webhook won't fix itself
+    } catch (err) {
+      // Never log the webhook URL: it is the credential. The cause code (ENOTFOUND, ECONNRESET...) holds no URL.
+      const e = err as Error & { cause?: { code?: string } };
+      why = e.cause?.code ?? e.name;
+    }
+    if (i >= delays.length) return console.error(`alert post failed: ${why}`);
+    console.warn(`alert post failed: ${why}, retrying`);
+    await new Promise((r) => setTimeout(r, delays[i]));
   }
 }
