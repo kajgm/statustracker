@@ -1,10 +1,16 @@
 import { connect } from 'node:net';
+import type { Store } from './store.ts';
 
 export interface Check {
+  /** Unique key: `Group/Name`, or `Name` without a group. History is stored under it. */
+  id: string;
   name: string;
+  group?: string;
   url: URL;
   /** Public page for the service, shown as a link. Unlike `url`, it is published. */
   link?: string;
+  /** JSON endpoint with a `version` field, read while the check is up. */
+  version?: URL;
 }
 
 export interface Result {
@@ -15,10 +21,12 @@ export interface Result {
   detail: string;
 }
 
+const httpUrl = (s: string) => /^https?:\/\//.test(s) && URL.canParse(s);
+
 /**
- * Parses CHECKS: `Name=URL [LINK]` entries separated by newlines or commas.
+ * Parses CHECKS: `[Group/]Name=URL [LINK] [version=URL]` entries separated by newlines or commas.
  * URLs are http(s):// (up = any status below 400, redirects not followed) or tcp://host:port (up = connects).
- * LINK, optional, is the public http(s) page the name links to.
+ * LINK is the public http(s) page the name links to; version= is a JSON endpoint whose `version` is shown.
  */
 export function parseChecks(raw: string | undefined): Check[] {
   const checks: Check[] = [];
@@ -26,8 +34,11 @@ export function parseChecks(raw: string | undefined): Check[] {
     const line = entry.trim();
     if (!line) continue;
     const eq = line.indexOf('=');
-    const name = line.slice(0, eq).trim();
-    const [target, link, ...extra] = line.slice(eq + 1).trim().split(/\s+/);
+    const id = line.slice(0, eq).trim();
+    const slash = id.indexOf('/');
+    const group = slash > 0 ? id.slice(0, slash).trim() : undefined;
+    const name = id.slice(slash + 1).trim();
+    const [target, ...extra] = line.slice(eq + 1).trim().split(/\s+/);
     let url: URL;
     try {
       url = new URL(target);
@@ -35,12 +46,20 @@ export function parseChecks(raw: string | undefined): Check[] {
       throw new Error(`CHECKS: "${line}" is not Name=URL`);
     }
     if (eq < 1 || !name) throw new Error(`CHECKS: "${line}" has no name`);
-    if (!['http:', 'https:', 'tcp:'].includes(url.protocol)) throw new Error(`CHECKS: ${name} must be http://, https:// or tcp://`);
-    if (url.protocol === 'tcp:' && !url.port) throw new Error(`CHECKS: ${name} needs a port (tcp://host:port)`);
-    if (extra.length) throw new Error(`CHECKS: ${name} has more than a URL and a link`);
-    if (link && !(/^https?:\/\//.test(link) && URL.canParse(link))) throw new Error(`CHECKS: ${name} link must be an http(s) URL`);
-    if (checks.some((c) => c.name === name)) throw new Error(`CHECKS: ${name} is listed twice`);
-    checks.push({ name, url, link });
+    if (!['http:', 'https:', 'tcp:'].includes(url.protocol)) throw new Error(`CHECKS: ${id} must be http://, https:// or tcp://`);
+    if (url.protocol === 'tcp:' && !url.port) throw new Error(`CHECKS: ${id} needs a port (tcp://host:port)`);
+    const check: Check = { id, name, group, url };
+    for (const token of extra) {
+      if (token.startsWith('version=')) {
+        if (check.version || !httpUrl(token.slice(8))) throw new Error(`CHECKS: ${id} version= must be one http(s) URL`);
+        check.version = new URL(token.slice(8));
+      } else {
+        if (check.link || !httpUrl(token)) throw new Error(`CHECKS: ${id} link must be one http(s) URL`);
+        check.link = token;
+      }
+    }
+    if (checks.some((c) => c.id === id)) throw new Error(`CHECKS: ${id} is listed twice`);
+    checks.push(check);
   }
   return checks;
 }
@@ -70,37 +89,67 @@ export async function probe(check: Check, timeoutMs: number): Promise<Result> {
   }
 }
 
-/** Keeps each check's results for `keepMs` and re-probes every `intervalMs`. */
-// shortcut: history lives in memory and resets on restart; persist it if a restart-proof uptime figure matters.
-export function startChecks(checks: Check[], intervalMs: number, timeoutMs: number, keepMs = 24 * 3600_000) {
-  const history = new Map<Check, Result[]>(checks.map((c) => [c, []]));
-  const run = () =>
-    Promise.all(
-      checks.map(async (c) => {
-        const list = history.get(c)!;
-        list.push(await probe(c, timeoutMs));
-        const cutoff = Date.now() - keepMs;
-        while (list.length && list[0].at < cutoff) list.shift();
-      }),
-    );
-  const ready = run();
-  const timer = setInterval(run, intervalMs);
-  return { history, timer, ready };
+/** The `version` field of a JSON endpoint, or undefined. Shown publicly, so only a short plain string. */
+export async function readVersion(url: URL, timeoutMs: number): Promise<string | undefined> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const v = res.ok ? (await res.json())?.version : undefined;
+    return typeof v === 'string' && /^[\w.+-]{1,32}$/.test(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-/** Public view: names, links and results; never the checked URL. */
-export function summary(history: Map<Check, Result[]>, bars = 90) {
-  return [...history].map(([{ name, link }, list]) => {
-    const last = list.at(-1);
+export interface Runner {
+  store: Store;
+  intervalMs: number;
+  timeoutMs: number;
+  /** Called with every result, after it is stored. */
+  onResult?: (check: Check, r: Result) => void;
+}
+
+/** Probes every check now and then every `intervalMs`, storing each result. */
+export function startChecks(checks: Check[], { store, intervalMs, timeoutMs, onResult }: Runner) {
+  const versions = new Map<Check, string>();
+  const run = async () => {
+    await Promise.all(
+      checks.map(async (c) => {
+        const r = await probe(c, timeoutMs);
+        store.add(c.id, r);
+        if (r.up && c.version) {
+          const v = await readVersion(c.version, timeoutMs);
+          if (v) versions.set(c, v);
+        }
+        onResult?.(c, r);
+      }),
+    );
+    store.prune();
+  };
+  const ready = run();
+  const timer = setInterval(run, intervalMs);
+  return { versions, timer, ready };
+}
+
+/** Public view: names, groups, links, versions and results; never the checked URL. */
+export function summary(checks: Check[], store: Store, versions: Map<Check, string>, now = Date.now()) {
+  return checks.map((c) => {
+    const recent = store.recent(c.id, 90);
+    const last = recent.at(-1);
+    const days = store.daily(c.id, 90, now);
     return {
-      name,
-      link: link ?? null,
+      name: c.name,
+      link: c.link ?? null,
       up: last?.up ?? null,
+      group: c.group ?? null,
+      version: versions.get(c) ?? null,
       ms: last?.ms ?? null,
       detail: last?.detail ?? 'pending',
       checkedAt: last?.at ?? null,
-      uptime: list.length ? Math.round((list.filter((r) => r.up).length / list.length) * 10000) / 100 : null,
-      recent: list.slice(-bars).map((r) => (r.up ? 1 : 0)),
+      uptime: store.uptimeSince(c.id, now - 24 * 3600_000),
+      uptime90: days.uptime,
+      /** Response time of the latest checks, oldest first; null where the check was down. */
+      latency: recent.map((r) => (r.up ? r.ms : null)),
+      daily: days.days,
     };
   });
 }
