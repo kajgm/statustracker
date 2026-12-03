@@ -76,23 +76,86 @@ function row(c) {
   return li;
 }
 
+// Per viewer: collapsed groups and group order live in this browser only.
+const saved = (key, fallback) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const save = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+};
+let order = saved('groupOrder', []);
+const collapsed = new Set(saved('groupsCollapsed', []));
+let last;
+
+/** Named groups in the viewer's order; groups they haven't placed keep the server's order, after the placed ones. */
+const sortGroups = (names) => {
+  const rank = (g) => (order.includes(g) ? order.indexOf(g) : Infinity);
+  return [...names].sort((a, b) => rank(a) - rank(b));
+};
+
+function move(names, i, by, dir) {
+  [names[i], names[i + by]] = [names[i + by], names[i]];
+  order = names;
+  save('groupOrder', order);
+  render(last);
+  // Keep focus on the moved group's button, or its other one at the end of the list.
+  const section = $('groups').querySelector(`[data-group="${CSS.escape(names[i + by])}"]`);
+  (section?.querySelector(`[data-move="${dir}"]:not(:disabled)`) ?? section?.querySelector('.group__move:not(:disabled)'))?.focus();
+}
+
 function render(data) {
+  last = data;
   const groups = new Map();
   for (const c of data.checks) {
-    if (!groups.has(c.group)) groups.set(c.group, []);
-    groups.get(c.group).push(c);
+    const g = c.group || ''; // the API sends null for an ungrouped check
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(c);
   }
+  const names = sortGroups([...groups.keys()].filter(Boolean));
+  const sections = groups.has('') ? [['', groups.get('')]] : [];
+  sections.push(...names.map((g) => [g, groups.get(g)]));
   $('groups').replaceChildren(
-    ...[...groups].map(([group, checks]) => {
+    ...sections.map(([group, checks]) => {
       const section = el('section', 'group');
-      if (group) {
-        const down = checks.filter((c) => c.up === false).length;
-        const h2 = el('h2', 'group__title', group);
-        h2.append(el('span', `group__count${down ? ' group__count--down' : ''}`, down ? `${down} down` : `${checks.length} up`));
-        section.append(h2);
-      }
       const list = el('ul', 'checks');
       list.append(...checks.map(row));
+      if (group) {
+        const i = names.indexOf(group);
+        list.id = `group-${i}`;
+        list.hidden = collapsed.has(group);
+        section.dataset.group = group;
+        const toggle = el('button', 'group__toggle');
+        toggle.setAttribute('aria-expanded', String(!list.hidden));
+        toggle.setAttribute('aria-controls', list.id);
+        toggle.append(el('span', 'group__chevron'), el('span', '', group));
+        toggle.addEventListener('click', () => {
+          list.hidden = !list.hidden;
+          toggle.setAttribute('aria-expanded', String(!list.hidden));
+          list.hidden ? collapsed.add(group) : collapsed.delete(group);
+          save('groupsCollapsed', [...collapsed]);
+        });
+        const down = checks.filter((c) => c.up === false).length;
+        const h2 = el('h2', 'group__title');
+        h2.append(toggle, el('span', `group__count${down ? ' group__count--down' : ''}`, down ? `${down} down` : `${checks.length} up`));
+        const moves = [['up', -1, '↑'], ['down', 1, '↓']].map(([dir, by, arrow]) => {
+          const b = el('button', 'group__move', arrow);
+          b.dataset.move = dir;
+          b.title = `Move ${dir}`;
+          b.setAttribute('aria-label', `Move ${group} ${dir}`);
+          b.disabled = !names[i + by];
+          b.addEventListener('click', () => move([...names], i, by, dir));
+          return b;
+        });
+        const head = el('div', 'group__head');
+        head.append(h2, ...moves);
+        section.append(head);
+      }
       section.append(list);
       return section;
     }),
