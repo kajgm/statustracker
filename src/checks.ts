@@ -11,6 +11,8 @@ export interface Check {
   link?: string;
   /** JSON endpoint with a `version` field, read while the check is up. */
   version?: URL;
+  /** `url` is a Prometheus `/api/v1/alerts` endpoint: down while an alert whose name matches is firing. */
+  alerts?: RegExp;
 }
 
 export interface Result {
@@ -27,6 +29,7 @@ const httpUrl = (s: string) => /^https?:\/\//.test(s) && URL.canParse(s);
  * Parses CHECKS: `[Group/]Name=URL [LINK] [version=URL]` entries separated by newlines or commas.
  * URLs are http(s):// (up = any status below 400, redirects not followed) or tcp://host:port (up = connects).
  * LINK is the public http(s) page the name links to; version= is a JSON endpoint whose `version` is shown.
+ * alerts=REGEX makes URL a Prometheus /api/v1/alerts endpoint: down while a matching alertname is firing.
  */
 export function parseChecks(raw: string | undefined): Check[] {
   const checks: Check[] = [];
@@ -53,6 +56,13 @@ export function parseChecks(raw: string | undefined): Check[] {
       if (token.startsWith('version=')) {
         if (check.version || !httpUrl(token.slice(8))) throw new Error(`CHECKS: ${id} version= must be one http(s) URL`);
         check.version = new URL(token.slice(8));
+      } else if (token.startsWith('alerts=')) {
+        if (check.alerts || url.protocol === 'tcp:') throw new Error(`CHECKS: ${id} alerts= needs one http(s) URL`);
+        try {
+          check.alerts = new RegExp(token.slice(7));
+        } catch {
+          throw new Error(`CHECKS: ${id} alerts= is not a valid regex`);
+        }
       } else {
         if (check.link || !httpUrl(token)) throw new Error(`CHECKS: ${id} link must be one http(s) URL`);
         check.link = token;
@@ -80,8 +90,15 @@ export async function probe(check: Check, timeoutMs: number): Promise<Result> {
   try {
     if (check.url.protocol === 'tcp:') return done(true, await tcp(check.url, timeoutMs));
     const res = await fetch(check.url, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+    if (check.alerts && res.ok) {
+      const body = (await res.json()) as { data?: { alerts?: { state?: string; labels?: { alertname?: string } }[] } };
+      const list = body?.data?.alerts;
+      if (!Array.isArray(list)) return done(false, 'not an alerts API');
+      const firing = list.filter((a) => a.state === 'firing' && check.alerts!.test(a.labels?.alertname ?? '')).length;
+      return done(firing === 0, firing ? `${firing} firing` : 'none firing');
+    }
     await res.body?.cancel();
-    return done(res.status < 400, `HTTP ${res.status}`);
+    return done(res.status < 400 && !check.alerts, `HTTP ${res.status}`);
   } catch (e) {
     // Codes only: messages can name the host.
     const err = e as Error & { code?: string; cause?: { code?: string } };
