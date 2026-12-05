@@ -36,6 +36,30 @@ test('parseChecks refuses bad entries', () => {
   assert.throws(() => parseChecks('A=http://x javascript:alert(1)'), /link/);
   assert.throws(() => parseChecks('A=http://x https://y https://z'), /link/);
   assert.throws(() => parseChecks('A=http://x version=tcp://y:1'), /version/);
+  assert.throws(() => parseChecks('A=tcp://x:1 alerts=^B'), /alerts/);
+  assert.throws(() => parseChecks('A=http://x alerts=('), /regex/);
+});
+
+test('probe with alerts=: down while a matching alert fires', async () => {
+  const body = (alerts: unknown) => JSON.stringify({ status: 'success', data: { alerts } });
+  const http = httpServer((req, res) => {
+    const firing = (alertname: string, state = 'firing') => ({ labels: { alertname }, state });
+    if (req.url === '/ok') return res.end(body([firing('Watchdog'), firing('BackupJobFailed', 'pending')]));
+    if (req.url === '/bad') return res.end(body([firing('Watchdog'), firing('BackupJobFailed'), firing('BackupFileStale')]));
+    if (req.url === '/junk') return res.end('{}');
+    res.writeHead(302, { location: '/' }).end();
+  });
+  const port = await listen(http);
+  const check = async (path: string) => {
+    const [c] = parseChecks(`B=http://127.0.0.1:${port}${path} alerts=^Backup`);
+    const r = await probe(c, 1000);
+    return [r.up, r.detail];
+  };
+  assert.deepEqual(await check('/ok'), [true, 'none firing']);
+  assert.deepEqual(await check('/bad'), [false, '2 firing']);
+  assert.deepEqual(await check('/junk'), [false, 'not an alerts API']);
+  assert.deepEqual(await check('/moved'), [false, 'HTTP 302']);
+  http.close();
 });
 
 test('probe: http status, redirect, closed port, tcp; readVersion', async () => {

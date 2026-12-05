@@ -8,7 +8,7 @@ It knows nothing about where it runs: every endpoint comes from the `CHECKS` env
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CHECKS` | (none) | `[Group/]Name=URL [LINK] [version=URL]` entries, separated by newlines or commas |
+| `CHECKS` | (none) | `[Group/]Name=URL [LINK] [version=URL] [alerts=REGEX]` entries, separated by newlines or commas |
 | `TITLE` | `Status` | Page heading |
 | `INTERVAL_SECONDS` | `60` | Time between rounds of checks (at least 10) |
 | `TIMEOUT_SECONDS` | `5` | Time before a check counts as down |
@@ -24,11 +24,13 @@ In `CHECKS`:
 - **Group/**, optional, puts the check under a heading. Groups appear in the order they're first listed.
 - **LINK**, optional, is a public `http(s)://` page that the name links to. Unlike URL, it is shown on the page.
 - **version=URL**, optional, is a JSON endpoint with a `version` field (such as `/version.json`), shown next to the name while the check is up.
+- **alerts=REGEX**, optional, makes URL a Prometheus (or compatible) `/api/v1/alerts` endpoint. The check is down while a firing alert's `alertname` matches REGEX, so you can show alert rules you already have (backups that didn't run, say) as a status. REGEX can't contain spaces or commas.
 
 ```
 CHECKS="Apps/Website=https://example.com https://example.com
 Apps/API=http://api.default.svc/healthz https://api.example.com/docs version=http://api.default.svc/version.json
-Infra/Game server=tcp://game.default.svc:25565"
+Infra/Game server=tcp://game.default.svc:25565
+Infra/Backups=http://prometheus.monitoring.svc:9090/api/v1/alerts alerts=^Backup"
 ```
 
 Set `CHECKS` wherever your deployment keeps config: a Kubernetes ConfigMap, or a Secret if the endpoint list itself is private. A bad entry stops the app at startup with the reason.
