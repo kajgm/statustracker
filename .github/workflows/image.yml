@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: image-${{ github.ref }}
@@ -26,9 +27,8 @@ concurrency:
 
 jobs:
   image:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    steps: &steps
+    steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -114,12 +114,3 @@ jobs:
           build-args: APP_VERSION=${{ steps.version.outputs.app }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  # The same steps with push rights, kept out of PR runs because those run PR code.
-  publish:
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps: *steps
